@@ -1,11 +1,11 @@
-# Възстановяване
+# Bootstrap
 
-[English](Recovery) · **Български**
+[English](Bootstrap) · **Български**
 
-Тази страница е процедурата за възстановяване при бедствие и rebootstrap на клъстъра: как се минава от чист Hetzner node до реконсилиращ клъстър, който отново обслужва `api.rampme.site`, плюс по-тесните случаи на възстановяване, различни от пълна загуба. За стационарната топология и веригата на реконсилиране виж [Начало](Home-BG); за частите от средата, направени на ръка, виж [Операции](Operations-BG).
+Тази страница е bootstrap процедурата за клъстъра: как се минава от чист Hetzner node до реконсилиращ клъстър, който обслужва `api.rampme.site`, плюс по-тесните случаи на провал, по-малки от пълно пресъздаване. Възстановяването на изгубен node следва същата процедура, защото няма специфично за node-а състояние за връщане отвъд това, което покрива "Какво преживява загубен node" по-долу. За стационарната топология и веригата на реконсилиране виж [Начало](Home-BG); за частите от средата, направени на ръка, виж [Операции](Operations-BG).
 
 > [!IMPORTANT]
-> Тази процедура още не е изпробвана докрай при истинско бедствие. Съставена е от текущото състояние на хранилището, `k3s.service` на живата машина и документацията на Flux и GitHub, проверени към момента на писане. Приемай я като най-добрия наличен запис, не като репетиран runbook.
+> Тази процедура още не е изпробвана докрай, нито като начален bootstrap, нито като пресъздаване след загуба. Съставена е от текущото състояние на хранилището, `k3s.service` на живата машина и документацията на Flux и GitHub, проверени към момента на писане. Приемай я като най-добрия наличен запис, не като репетиран runbook.
 
 ## Какво преживява загубен node и какво не
 
@@ -24,22 +24,21 @@
 Преди началото трябва да съществуват или да бъдат набавени следните неща:
 
 - **Частният age ключ на SOPS**, от машината на поддържащия, в обичайния формат на key файл `age1...`.
-- **GitHub App за Flux**, с права за Contents, зададени на Read and write (write е необходим, защото image automation-ът комитва тагове обратно в `main`). Ако App-ът от предишен bootstrap все още съществува, може да се използва такъв, какъвто е; ако не, стъпка 6 по-долу покрива създаването на нов. И в двата случая са нужни само App ID-то и installation ID-то му, никога записани в хранилището.
+- **GitHub App за Flux**, с права за Contents, зададени на Read and write (write е необходим, защото image automation-ът комитва тагове обратно в `main`). Ако App-ът от предишен bootstrap все още съществува, може да се използва такъв, какъвто е; ако не, стъпка 5 по-долу покрива създаването на нов. И в двата случая са нужни само App ID-то и installation ID-то му, никога записани в хранилището.
 - **GitHub personal access token (PAT)**, ограничен до хранилището `fleet`, използван само временно за пускането на `flux bootstrap` и отменен веднага след като GitHub App-ът поеме.
 - **Чист Hetzner VPS** (или еквивалент), с root или sudo достъп и изходящ интернет достъп. Не е нужно отваряне на входящ firewall или промяна на DNS: Cloudflare Tunnel-ът звъни навън от node-а, а DNS записът за `api.rampme.site` в `tofu/dns.tf` вече сочи към тунела по неговото id, не към адрес на node.
 
-## Процедура за rebootstrap
+## Bootstrap процедура
 
 ### 1. Инсталиране на k3s
 
-Node-ът се инсталира с upstream install скрипта, подавайки точните флагове, прочетени от `ExecStart` в `/etc/systemd/system/k3s.service` на текущия node. Traefik и вграденият ServiceLB са изключени, защото ingress-ът е Envoy Gateway зад тунела; `--disable=local-storage` е също умишлено, хранилището се обработва отделно в следващата стъпка, а пропускането на тази стъпка е най-честият начин тази процедура да се провали.
+Node-ът се инсталира с upstream install скрипта. Traefik и вграденият ServiceLB са изключени, защото ingress-ът е Envoy Gateway зад тунела и нищо няма нужда от LoadBalancer адрес; metrics сървърът е изключен, защото никой не го чете. `--disable-cloud-controller` премахва контролер без Hetzner интеграция, която да управлява. `--disable-network-policy` и `--kube-apiserver-arg=watch-cache=false` разменят изолация и памет на API сървъра срещу свободен ресурс на малката машина. `--write-kubeconfig-mode=644` е обяснен в следващата стъпка. Вграденият local-path storage provisioner остава включен: k3s го доставя работещ в `kube-system`, с `local-path` вече като default StorageClass, което е точно това, от което `apps/rampme/backend/pvc.yaml` се нуждае, тъй като не декларира `storageClassName`.
 
 ```sh
 curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=v1.36.2+k3s1 sh -s - server \
   --disable=traefik \
   --disable=servicelb \
   --disable=metrics-server \
-  --disable=local-storage \
   --disable-cloud-controller \
   --disable-network-policy \
   --write-kubeconfig-mode=644 \
@@ -48,6 +47,12 @@ curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=v1.36.2+k3s1 sh -s - server \
 
 > [!NOTE]
 > `INSTALL_K3S_VERSION` фиксира същото k3s издание, което текущият node върти. Пропускането му инсталира последното стабилно издание, което също е приемливо, но тогава версията ще се разминае с записаната тук.
+
+> [!IMPORTANT]
+> Живият node не е построен по този начин. Той е инсталиран с `--disable=local-storage`, последвано от ръчно инсталиране на upstream local-path-provisioner-а на Rancher v0.0.36 в namespace-а `local-path-storage`, с неговия StorageClass, патчнат на default; точно това записват [Операции](Operations-BG), защото това реално работи. Тази страница описва по-простия път за следващия node. Двата подхода са функционално еквивалентни: вграденият provisioner на k3s е същият Rancher local-path-provisioner, само че вече включен и вече default.
+
+> [!WARNING]
+> Липсващ или не-default storage provisioner оставя `rampme-backend-data` завинаги `Pending` и backend-ът никога не тръгва. Този failure mode е покрит под "Проверка на здравето" по-долу.
 
 ### 2. Настройка на kubeconfig
 
@@ -59,31 +64,7 @@ cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
 kubectl get nodes
 ```
 
-### 3. Инсталиране на storage provisioner-а
-
-> [!WARNING]
-> Тази стъпка не е декларирана никъде в хранилището и лесно се пропуска. `--disable=local-storage` по-горе означава, че k3s не осигурява собствен storage provisioner. Пропускането ѝ оставя PVC-то `rampme-backend-data` завинаги `Pending` и backend-ът никога не тръгва. Преместването ѝ под `infrastructure/controllers/`, за да го поеме Flux, е отворена работа.
-
-Инсталирай upstream local-path-provisioner-а на Rancher, фиксиран към версията, която клъстърът в момента върти:
-
-```sh
-kubectl apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.36/deploy/local-path-storage.yaml
-kubectl -n local-path-storage get pods
-kubectl get storageclass
-```
-
-Upstream манифестът не маркира класа като default, така че това се прави изрично:
-
-```sh
-kubectl patch storageclass local-path \
-  -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
-kubectl get storageclass
-```
-
-> [!IMPORTANT]
-> Маркирането като default не е козметика. `apps/rampme/backend/pvc.yaml` не декларира `storageClassName`, тоест PVC-то се закача единствено през default класа. При инсталиран, но не default provisioner симптомът е същият, както ако изобщо не беше инсталиран: PVC, заседнало в `Pending`, и backend, който никога не тръгва.
-
-### 4. Зареждане на тайната `sops-age`
+### 3. Зареждане на тайната `sops-age`
 
 И `infra-controllers`, и `apps` се нуждаят от тази тайна, за да декриптират каквото и да е в хранилището, така че тя трябва да съществува преди тези Kustomization-и да реконсилират. Създай namespace-а и тайната от файла с частния age ключ (ключът в тайната трябва да се казва `age.agekey`, не както се казва изходният файл):
 
@@ -94,9 +75,9 @@ kubectl create secret generic sops-age \
   --from-file=age.agekey=/path/to/age-private-key.txt
 ```
 
-### 5. Bootstrap на Flux с personal access token
+### 4. Bootstrap на Flux с personal access token
 
-`flux bootstrap github` знае да автентикира собствените си git операции само с personal access token, `GITHUB_TOKEN` или SSH; няма флаг за GitHub App по време на bootstrap. GitHub App-ът се закача след това, в стъпка 6. Това хранилище използва шест Flux компонента, двата за image automation не са част от набора по подразбиране, така че `--components-extra` е задължителен:
+`flux bootstrap github` знае да автентикира собствените си git операции само с personal access token, `GITHUB_TOKEN` или SSH; няма флаг за GitHub App по време на bootstrap. GitHub App-ът се закача след това, в стъпка 5. Това хранилище използва шест Flux компонента, двата за image automation не са част от набора по подразбиране, така че `--components-extra` е задължителен:
 
 ```sh
 export GITHUB_TOKEN=<personal access token>
@@ -111,7 +92,7 @@ flux bootstrap github \
 
 `--personal` е необходим, защото хранилището седи под личен акаунт, не под организация. Това инсталира Flux контролерите и прилага (или прилага отново) `clusters/hetzner/flux-system/gotk-components.yaml` и `gotk-sync.yaml` от хранилището.
 
-### 6. Закачане на GitHub App-а
+### 5. Закачане на GitHub App-а
 
 Ако App-ът от предишен bootstrap все още съществува, използвай го отново: отвори страницата му с настройки под Developer settings на акаунта, GitHub Apps, и отбележи **App ID**-то, показано близо до върха. Ако частният му ключ е бил съхраняван само на загубения node, генерирай нов от същата страница; старите ключове могат да се отменят, след като новият е потвърден да работи. Ако все още не съществува App, създай го първо, с права за Contents, зададени на Read and write, и го инсталирай върху хранилището `fleet`.
 
@@ -127,7 +108,7 @@ flux create secret githubapp flux-system-github-app \
   --app-private-key=./private-key.pem
 ```
 
-`clusters/hetzner/flux-system/gotk-sync.yaml` в хранилището вече декларира `provider: github` и `secretRef.name: flux-system-github-app` върху `GitRepository`-то, отразявайки завършеното състояние от оригиналния bootstrap. Провери дали файлът на диска все още съвпада с това; ако стъпка 5 го е регенерирала обратно към автентикация с token, редактирай го, за да възстановиш тези две полета, после комитни и push-ни с все още валидния PAT:
+`clusters/hetzner/flux-system/gotk-sync.yaml` в хранилището вече декларира `provider: github` и `secretRef.name: flux-system-github-app` върху `GitRepository`-то, отразявайки завършеното състояние от оригиналния bootstrap. Провери дали файлът на диска все още съвпада с това; ако стъпка 4 го е регенерирала обратно към автентикация с token, редактирай го, за да възстановиш тези две полета, после комитни и push-ни с все още валидния PAT:
 
 ```sh
 git add clusters/hetzner/flux-system/gotk-sync.yaml
@@ -142,9 +123,9 @@ flux reconcile source git flux-system
 flux get sources git flux-system
 ```
 
-Щом това покаже `Ready: True`, отмени personal access token-а от настройките на GitHub. Не е нужен отново до следващия rebootstrap.
+Щом това покаже `Ready: True`, отмени personal access token-а от настройките на GitHub. Не е нужен отново до следващия bootstrap.
 
-### 7. Наблюдение на веригата, докато реконсилира
+### 6. Наблюдение на веригата, докато реконсилира
 
 Останалото се вдига само, по ред, всяка стъпка изчаквайки предишната:
 
@@ -154,7 +135,7 @@ flux get kustomizations --watch
 
 `flux-system` трябва да стане ready първо, после `infra-controllers` (Envoy Gateway, cloudflared), после `infra-configs` (Gateway, GatewayClass, EnvoyProxy), после `apps` (namespace-а `rampme`, backend-ът, image automation-ът). Всяка има timeout от 5 минути; стъпка, която не е станала ready доста преди това, си заслужава проверка, вместо да се изчаква докрай.
 
-### 8. Проверка на пътя на заявката докрай
+### 7. Проверка на пътя на заявката докрай
 
 ```sh
 kubectl -n rampme get pods,pvc
@@ -165,9 +146,9 @@ curl -sS https://api.rampme.site/health
 
 Здравословен резултат е backend pod-ът `Running` и ready, PVC-то `rampme-backend-data` `Bound`, cloudflared pod-ът `Running` с регистрирана връзка в логовете си, и `curl`-ът, връщащ успешен отговор от `/health` ендпойнта на backend-а през цялата верига.
 
-### 9. Възстановяване на данните на backend-а
+### 8. Възстановяване на данните на backend-а
 
-Това е стъпката с най-малко добри новини, виж callout-а под "Какво преживява загубен node" по-горе: няма backup механизъм, така че честният резултат по подразбиране от rebootstrap върху чист node е празна база на рампата. Следващото важи само ако съществува копие на файла с базата отпреди загубата, например ръчно копие, взето по-рано, или Hetzner snapshot, ако такъв изобщо се окаже, че съществува.
+Това е стъпката с най-малко добри новини, виж callout-а под "Какво преживява загубен node" по-горе: няма backup механизъм, така че честният резултат по подразбиране от bootstrap върху чист node е празна база на рампата. Следващото важи само ако съществува копие на файла с базата отпреди загубата, например ръчно копие, взето по-рано, или Hetzner snapshot, ако такъв изобщо се окаже, че съществува.
 
 StorageClass-ът `local-path` подпира всеки PersistentVolume с обикновена директория на самия node. За да се копира файл с база обратно, първо намери тази директория за текущото PVC, после свали backend-а на нула, за да не пише нищо друго в него:
 
@@ -196,9 +177,9 @@ kubectl -n rampme scale deployment rampme-backend --replicas=1
 > [!NOTE]
 > Точното име на файла с базата под `/app/data` не е записано на тази страница; провери как се казва изходното копие, или огледай volume-а на работещ backend pod, преди да го изтриеш, преди тази процедура да се доразпише още.
 
-## Проверка: как изглежда здравословно състояние
+## Проверка на здравето
 
-Напълно възстановен клъстър показва всяка Kustomization ready на текущата ревизия на `main`, и всеки контролерен pod работещ:
+Напълно bootstrap-нат клъстър показва всяка Kustomization ready на текущата ревизия на `main`, и всеки контролерен pod работещ:
 
 ```sh
 flux get kustomizations -A
@@ -212,12 +193,14 @@ kubectl get pods -A
 > Най-честият failure mode е `rampme-backend-data`, заседнало `Pending`:
 > ```sh
 > kubectl -n rampme get pvc
+> kubectl get storageclass
+> kubectl -n kube-system get pods -l app=local-path-provisioner
 > ```
-> Това означава, че стъпката с local-path-provisioner е пропусната или се е провалила. Инсталирането му (стъпка 3 по-горе) и после изтриването на висящия pod, за да опита Deployment контролерът отново да го насрочи, е поправката; нищо друго във веригата не е засегнато от това само по себе си.
+> Това означава, че никой StorageClass не е маркиран като default, най-вероятно защото стъпка 1 е пусната с `--disable=local-storage` по погрешка, или защото pod-ът `local-path-provisioner` в `kube-system` не работи. Поправянето на StorageClass-а и после изтриването на висящия pod, за да опита Deployment контролерът отново да го насрочи, е поправката; нищо друго във веригата не е засегнато от това само по себе си.
 
-## По-тесни случаи на възстановяване
+## По-тесни случаи на провал
 
-Не всеки инцидент е пълен rebootstrap. Това са по-малките случаи, приблизително в реда, в който си заслужава да се проверят.
+Не всеки инцидент изисква пълен bootstrap от нулата. Това са по-малките случаи, приблизително в реда, в който си заслужава да се проверят.
 
 **Flux спира да реконсилира.** Провери дали контролерите наистина работят и дали GitRepository-то е автентикирано:
 
@@ -226,7 +209,7 @@ kubectl -n flux-system get pods
 flux get sources git flux-system
 ```
 
-Ако GitRepository-то не е `Ready`, най-вероятната причина е GitHub App-ът: инсталацията му може да е премахната, правата му променени, или частният му ключ ротиран, без тайната `flux-system-github-app` да е обновена. Пресъздай тайната както в стъпка 6 по-горе, с нов частен ключ, ако е нужно.
+Ако GitRepository-то не е `Ready`, най-вероятната причина е GitHub App-ът: инсталацията му може да е премахната, правата му променени, или частният му ключ ротиран, без тайната `flux-system-github-app` да е обновена. Пресъздай тайната както в стъпка 5 по-горе, с нов частен ключ, ако е нужно.
 
 **Kustomization заседва.** Намери коя и прочети условията ѝ:
 
@@ -241,7 +224,7 @@ flux describe kustomization <name> -n flux-system
 flux reconcile kustomization <name> --with-source
 ```
 
-**Backend-ът не тръгва.** `kubectl -n rampme get pods` показва вида на провала. `Pending` почти винаги означава, че PVC-то не е `Bound`, виж проверката на provisioner-а по-горе. `CrashLoopBackOff` си заслужава проверка спрямо логовете и спрямо това дали `apps/rampme/backend/secret.yaml` все още държи `REPLACE_ME` placeholder-ите, вместо реални MQTT credential-и:
+**Backend-ът не тръгва.** `kubectl -n rampme get pods` показва вида на провала. `Pending` почти винаги означава, че PVC-то не е `Bound`, виж проверката на storage-а по-горе. `CrashLoopBackOff` си заслужава проверка спрямо логовете и спрямо това дали `apps/rampme/backend/secret.yaml` все още държи `REPLACE_ME` placeholder-ите, вместо реални MQTT credential-и:
 
 ```sh
 kubectl -n rampme logs deploy/rampme-backend
@@ -262,4 +245,4 @@ kubectl -n envoy-gateway-system get gateway,httproute -A
 
 ## Свързана документация
 
-[Операции](Operations-BG) покрива частите от средата, направени на ръка и никъде другаде незаписани; тази страница съществува, защото без нея възстановяването би зависело изцяло от паметта на поддържащия за стъпките по-горе.
+[Операции](Operations-BG) покрива частите от средата, направени на ръка и никъде другаде незаписани; тази страница съществува, за да не зависи bootstrap-ването на клъстъра, било то за пръв път или след загуба, изцяло от паметта на поддържащия за стъпките по-горе.

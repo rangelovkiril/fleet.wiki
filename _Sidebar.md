@@ -3,12 +3,12 @@
 **English**
 - [Home](Home)
 - [Operations](Operations)
-- [Recovery](Recovery)
+- [Bootstrap](Bootstrap)
 
 **Български**
 - [Начало](Home-BG)
 - [Операции](Operations-BG)
-- [Възстановяване](Recovery-BG)
+- [Bootstrap](Bootstrap-BG)
 
 ---
 - [rampme-software wiki](https://github.com/rangelovkiril/rampme-software/wiki)

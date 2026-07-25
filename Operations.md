@@ -31,7 +31,7 @@ There is no `/etc/rancher/k3s/config.yaml`, so those flags are the entire config
 Storage is provided by the upstream local-path-provisioner from Rancher, running in the `local-path-storage` namespace and supplying the default `local-path` StorageClass. It backs the RampMe backend's SQLite volume.
 
 > [!WARNING]
-> That provisioner was installed by hand after bootstrap and is not declared anywhere in this repository. `--disable=local-storage` means k3s will not provide it either. A rebootstrap that skips this step leaves `rampme-backend-data` Pending forever and the backend never starts. Installing it is a required step in [Recovery](Recovery), and moving it into `infrastructure/controllers/` so Flux owns it is open work.
+> That provisioner was installed by hand after bootstrap and is not declared anywhere in this repository. `--disable=local-storage` means k3s will not provide it either. A rebuild that skips this step leaves `rampme-backend-data` Pending forever and the backend never starts. [Bootstrap](Bootstrap) documents the simpler built-in alternative for the next node rather than this manual step; moving this one into `infrastructure/controllers/` so Flux owns it is open work.
 
 ## Flux and repository access
 
@@ -40,7 +40,7 @@ Flux reconciles from this repository. The entry Kustomization is `flux-system`, 
 Flux authenticates to GitHub through a GitHub App, stored in the cluster as the `flux-system-github-app` secret and referenced by the `flux-system` GitRepository with `provider: github`. The App holds Read and Write on repository contents, Write being required because the image automation commits updated tags back to `main`.
 
 > [!NOTE]
-> Bootstrapping originally used a personal access token, then moved to the GitHub App for durable, automatically rotated credentials. The exact `flux bootstrap` command used is not yet captured here and should be recorded for a clean rebootstrap.
+> Bootstrapping originally used a personal access token, then moved to the GitHub App for durable, automatically rotated credentials. That sequence is not a preference: `flux bootstrap github` authenticates only with a token, so the App is attached afterwards. [Bootstrap](Bootstrap) has the full procedure and the exact commands.
 
 ## Secrets and SOPS
 
@@ -93,10 +93,10 @@ The cluster is intended to host a second project alongside RampMe, which is why 
 
 ## Disaster recovery
 
-The full procedure, from a fresh node to a reconciling cluster serving traffic, is on the [Recovery](Recovery) page, along with the narrower cases where only one part has failed.
+The full procedure, from a fresh node to a reconciling cluster serving traffic, is on the [Bootstrap](Bootstrap) page, along with the narrower cases where only one part has failed.
 
 > [!WARNING]
-> Recovery restores the cluster, not the data. There is no backup of the `rampme-backend-data` volume holding the SQLite ramp database: no CronJob, nothing in the repository, and no confirmation that Hetzner snapshots are enabled. A rebootstrap onto a fresh node starts with an empty database. Establishing an actual backup is unfinished work.
+> Bootstrapping restores the cluster, not the data. There is no backup of the `rampme-backend-data` volume holding the SQLite ramp database: no CronJob, nothing in the repository, and no confirmation that Hetzner snapshots are enabled. A rebuild onto a fresh node starts with an empty database. Establishing an actual backup is unfinished work.
 
 > [!CAUTION]
-> Recovery also depends entirely on the age private key, which exists only on the maintainer's machine. Without it nothing encrypted in the repository can be decrypted, and every secret has to be recreated from its original source. This is tracked as issue #2 and is the weakest link in the whole procedure.
+> Bootstrapping also depends entirely on the age private key, which exists only on the maintainer's machine. Without it nothing encrypted in the repository can be decrypted, and every secret has to be recreated from its original source. This is tracked as issue #2 and is the weakest link in the whole procedure.
