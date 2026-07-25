@@ -7,6 +7,8 @@
 > [!NOTE]
 > This wiki owns the cluster and infrastructure documentation. The application code, its architecture, the threat model, and the ramp hardware contract live in the [rampme-software wiki](https://github.com/rangelovkiril/rampme-software/wiki).
 
+Repository-level conventions, the directory layout, and contributor rules live in [`AGENTS.md`](https://github.com/rangelovkiril/fleet/blob/main/AGENTS.md) in the repository itself; this wiki stays focused on the infrastructure.
+
 ## What runs in the cluster
 
 The cluster hosts four relevant namespaces. `flux-system` runs Flux itself. `envoy-gateway-system` runs Envoy Gateway, the ingress layer. `cloudflared` runs the tunnel daemon that connects the cluster to Cloudflare. `rampme` runs the backend Deployment with its SQLite volume.
@@ -31,7 +33,7 @@ The `infra-controllers` and `apps` stages decrypt SOPS-encrypted secrets with th
 ```
 browser
   -> Cloudflare edge (TLS termination, WAF)
-  -> Cloudflare Tunnel "fest-projects"
+  -> Cloudflare Tunnel "rampme-backend"
   -> cloudflared pod (cloudflared namespace)
   -> Envoy Gateway service eg-envoy (envoy-gateway-system, ClusterIP :80)
   -> HTTPRoute rampme-backend
@@ -41,7 +43,7 @@ browser
 TLS terminates at the Cloudflare edge, which is why the Gateway listener is plain HTTP on port 80 and there is no cert-manager in the cluster. The WAF has to inspect requests in plaintext anyway, so terminating TLS behind it would be redundant. The full reasoning for the security posture is in the [rampme-software threat model](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model).
 
 > [!IMPORTANT]
-> The tunnel's ingress hostname mapping lives in the Cloudflare dashboard, not in this repository. Reading only the YAML will not reveal that `api.rampme.site` routes to `eg-envoy`. The [Operations](Operations) page records the tunnel and account identifiers.
+> The tunnel's ingress hostname mapping is not in the Kubernetes manifests. Reading only the YAML will not reveal that `api.rampme.site` routes to `eg-envoy`. That mapping is declared in OpenTofu under `tofu/` in the repository, applied by hand rather than by Flux. The [Operations](Operations) page records the tunnel and account identifiers.
 
 ## Pages
 

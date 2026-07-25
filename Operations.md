@@ -9,10 +9,29 @@ This is the runbook for the cluster. It captures the parts that were done by han
 
 ## The cluster
 
-The cluster is a single k3s node on a Hetzner VPS, brought up by hand. Every default k3s add-on is disabled except the local-path provisioner, which is kept so that PersistentVolumeClaims can bind to disk on the VPS. The RampMe backend relies on this for its SQLite volume.
+The cluster is a single k3s node on a Hetzner VPS, brought up by hand. Every default add-on is disabled, the built-in storage provisioner included. The server runs with these flags, read back from `ExecStart` in `/etc/systemd/system/k3s.service` on the node, which is the authoritative record of how it was installed:
+
+```
+k3s server \
+  --disable=traefik \
+  --disable=servicelb \
+  --disable=metrics-server \
+  --disable=local-storage \
+  --disable-cloud-controller \
+  --disable-network-policy \
+  --write-kubeconfig-mode=644 \
+  --kube-apiserver-arg=watch-cache=false
+```
+
+There is no `/etc/rancher/k3s/config.yaml`, so those flags are the entire configuration. Traefik and the bundled ServiceLB are disabled because ingress is Envoy Gateway behind a Cloudflare Tunnel, and nothing needs a LoadBalancer address. `--disable-network-policy` and `--kube-apiserver-arg=watch-cache=false` trade isolation and API server memory for headroom on a small node.
 
 > [!NOTE]
-> The exact k3s install invocation and disabled-component flags are not yet captured here. They should be recorded verbatim once available, because a rebootstrap depends on reproducing them.
+> `--write-kubeconfig-mode=644` is what makes `/etc/rancher/k3s/k3s.yaml` readable without `sudo`, so it can be copied into `~/.kube/config` and `kubectl` used as a normal user. Anyone with a shell account on the node can then read the cluster admin credentials, which is acceptable here because the maintainer is the only user.
+
+Storage is provided by the upstream local-path-provisioner from Rancher, running in the `local-path-storage` namespace and supplying the default `local-path` StorageClass. It backs the RampMe backend's SQLite volume.
+
+> [!WARNING]
+> That provisioner was installed by hand after bootstrap and is not declared anywhere in this repository. `--disable=local-storage` means k3s will not provide it either. A rebootstrap that skips this step leaves `rampme-backend-data` Pending forever and the backend never starts. Installing it is a required step in [Recovery](Recovery), and moving it into `infrastructure/controllers/` so Flux owns it is open work.
 
 ## Flux and repository access
 
@@ -39,7 +58,7 @@ To edit an encrypted secret, decrypt it locally with the age key, change the pla
 
 Everything public terminates at Cloudflare. The account id is `128bba3db2913a3022728e0278795ac6`.
 
-The **tunnel** is named `fest-projects`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. It has a single ingress route: `api.rampme.site` as a published application pointing at `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. This ingress mapping lives in the Cloudflare dashboard, not in the repository. The in-cluster side is the cloudflared Deployment, which authenticates with the `cloudflared-token` secret.
+The **tunnel** is named `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. It has a single ingress route: `api.rampme.site` as a published application pointing at `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. That ingress mapping is declared in OpenTofu under `tofu/` in the repository, described below, rather than existing only as dashboard state. The in-cluster side is the cloudflared Deployment, which authenticates with the `cloudflared-token` secret.
 
 The **frontend** is a Cloudflare Pages project named `rampme`, with `rampme.site` attached as a custom domain. It is deployed by the frontend CI in the app repository, not by the cluster.
 
@@ -47,6 +66,20 @@ The **WAF** is the intended first line of abuse containment described in the [th
 
 > [!NOTE]
 > For local Cloudflare operations, `bunx wrangler login` authenticates the CLI against this account. The API token and account id used by CI live in GitHub Actions secrets, not in this wiki.
+
+### Cloudflare account as code
+
+The Cloudflare side of the request path is declared in OpenTofu, in the `fleet` repository under `tofu/`: the `rampme-backend` tunnel and its ingress config, the `api.rampme.site` DNS record, and the `rampme` Pages project with its `rampme.site` custom domain. Those resources were adopted by import rather than recreated, so nothing about the live account changed when they came under management. WAF rules are not covered yet and are tracked as issue #1.
+
+`tofu/` sits outside every path Flux reconciles, so nothing there is ever applied by the cluster. Changes are planned and applied by hand from inside `tofu/`, after exporting `CLOUDFLARE_API_TOKEN` and `TF_ENCRYPTION` as documented in `tofu/README.md`. The state file is committed to the repository, encrypted with OpenTofu's native state encryption.
+
+The passphrase that decrypts the state is itself encrypted with SOPS for the same age recipient as every other secret here, in `tofu/encryption.sops.yaml`, and OpenTofu is run through `sops exec-env`. The age key therefore stays the single root of trust, and adding a second maintainer means adding an age recipient rather than sharing a passphrase.
+
+> [!WARNING]
+> That also widens the blast radius of the age key. Losing it now costs the OpenTofu state as well as the cluster secrets. The live Cloudflare resources would survive, but managing them again would mean importing every one of them from scratch.
+
+> [!WARNING]
+> The tunnel is the dangerous resource. If a plan ever proposes replacing `cloudflare_zero_trust_tunnel_cloudflared` rather than updating it in place, do not apply. A replace rotates the tunnel token, and `api.rampme.site` stays down until the `cloudflared-token` secret is re-encrypted with the new token and rolled out.
 
 ## Backend runtime
 
@@ -60,5 +93,10 @@ The cluster is intended to host a second project alongside RampMe, which is why 
 
 ## Disaster recovery
 
+The full procedure, from a fresh node to a reconciling cluster serving traffic, is on the [Recovery](Recovery) page, along with the narrower cases where only one part has failed.
+
 > [!WARNING]
-> A written rebootstrap procedure does not exist yet. Recovery today means rebootstrapping the cluster from scratch, which requires the k3s install steps, the `flux bootstrap` command, and the SOPS key, none of which are fully captured above. Writing this procedure is the highest-value operations task, because without it the cluster is only as recoverable as the maintainer's memory.
+> Recovery restores the cluster, not the data. There is no backup of the `rampme-backend-data` volume holding the SQLite ramp database: no CronJob, nothing in the repository, and no confirmation that Hetzner snapshots are enabled. A rebootstrap onto a fresh node starts with an empty database. Establishing an actual backup is unfinished work.
+
+> [!CAUTION]
+> Recovery also depends entirely on the age private key, which exists only on the maintainer's machine. Without it nothing encrypted in the repository can be decrypted, and every secret has to be recreated from its original source. This is tracked as issue #2 and is the weakest link in the whole procedure.

@@ -9,10 +9,29 @@
 
 ## Клъстърът
 
-Клъстърът е единичен k3s node на Hetzner VPS, вдигнат на ръка. Всяка default k3s добавка е изключена, освен local-path provisioner-ът, който е запазен, за да могат PersistentVolumeClaim-овете да се закачат за диска на VPS-а. Backend-ът на RampMe разчита на това за своя SQLite обем.
+Клъстърът е единичен k3s node на Hetzner VPS, вдигнат на ръка. Всяка default добавка е изключена, включително вграденият storage provisioner. Сървърът работи със следните флагове, прочетени от `ExecStart` в `/etc/systemd/system/k3s.service` на машината, който е авторитетният запис как е инсталиран:
+
+```
+k3s server \
+  --disable=traefik \
+  --disable=servicelb \
+  --disable=metrics-server \
+  --disable=local-storage \
+  --disable-cloud-controller \
+  --disable-network-policy \
+  --write-kubeconfig-mode=644 \
+  --kube-apiserver-arg=watch-cache=false
+```
+
+Няма `/etc/rancher/k3s/config.yaml`, така че тези флагове са цялата конфигурация. Traefik и вграденият ServiceLB са изключени, защото ingress-ът е Envoy Gateway зад Cloudflare Tunnel и нищо няма нужда от LoadBalancer адрес. `--disable-network-policy` и `--kube-apiserver-arg=watch-cache=false` разменят изолация и памет на API сървъра срещу свободен ресурс на малката машина.
 
 > [!NOTE]
-> Точната команда за инсталация на k3s и флаговете за изключените компоненти още не са заловени тук. Те трябва да се запишат дословно, когато са налични, защото rebootstrap зависи от възпроизвеждането им.
+> `--write-kubeconfig-mode=644` е това, което прави `/etc/rancher/k3s/k3s.yaml` четим без `sudo`, за да може да се копира в `~/.kube/config` и `kubectl` да се ползва като обикновен потребител. Всеки с shell акаунт на машината обаче може да прочете admin credential-ите на клъстъра, което е приемливо тук, защото поддържащият е единственият потребител.
+
+Хранилището се осигурява от upstream local-path-provisioner на Rancher, който работи в namespace-а `local-path-storage` и предоставя default StorageClass-а `local-path`. Той стои под SQLite обема на backend-а.
+
+> [!WARNING]
+> Този provisioner е инсталиран на ръка след bootstrap и не е деклариран никъде в това хранилище. `--disable=local-storage` означава, че k3s също няма да го осигури. Rebootstrap, който пропусне тази стъпка, оставя `rampme-backend-data` завинаги Pending и backend-ът никога не тръгва. Инсталирането му е задължителна стъпка в [Възстановяване](Recovery-BG), а преместването му в `infrastructure/controllers/`, за да го поеме Flux, е отворена работа.
 
 ## Flux и достъп до хранилището
 
@@ -39,7 +58,7 @@ Flux се автентикира към GitHub чрез GitHub App, съхран
 
 Всичко публично терминира на Cloudflare. Account id-то е `128bba3db2913a3022728e0278795ac6`.
 
-**Тунелът** се казва `fest-projects`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. Има един ingress route: `api.rampme.site` като published application, сочещ към `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. Това ingress съответствие се намира в Cloudflare dashboard-а, не в хранилището. Вътрешната за клъстъра страна е cloudflared Deployment-ът, който се автентикира с тайната `cloudflared-token`.
+**Тунелът** се казва `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. Има един ingress route: `api.rampme.site` като published application, сочещ към `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. Това ingress съответствие е декларирано в OpenTofu, в `tofu/` в хранилището, описано по-долу, вместо да съществува само като състояние в dashboard-а. Вътрешната за клъстъра страна е cloudflared Deployment-ът, който се автентикира с тайната `cloudflared-token`.
 
 **Frontend-ът** е Cloudflare Pages проект на име `rampme`, с `rampme.site` закачен като custom domain. Той се деплойва от frontend CI-я в хранилището на приложението, не от клъстъра.
 
@@ -47,6 +66,20 @@ Flux се автентикира към GitHub чрез GitHub App, съхран
 
 > [!NOTE]
 > За локални Cloudflare операции `bunx wrangler login` автентикира CLI-я срещу този акаунт. API token-ът и account id-то, използвани от CI, се намират в GitHub Actions secrets, не в това wiki.
+
+### Cloudflare акаунтът като код
+
+Cloudflare страната на request path-а е декларирана в OpenTofu, в хранилището `fleet` под `tofu/`: тунелът `rampme-backend` и неговият ingress config, DNS записът `api.rampme.site` и Pages проектът `rampme` заедно с custom domain-а `rampme.site`. Тези ресурси са осиновени чрез import, а не пресъздадени, така че нищо в живия акаунт не се е променило, когато са минали под управление. WAF правилата още не са покрити и се проследяват като issue #1.
+
+`tofu/` стои извън всички пътища, които Flux реконсилира, така че нищо там не се прилага от клъстъра. Промените се планират и прилагат на ръка от вътре в `tofu/`, след експортиране на `CLOUDFLARE_API_TOKEN` и `TF_ENCRYPTION`, както е описано в `tofu/README.md`. Файлът със state-а се комитва в хранилището, криптиран с вграденото в OpenTofu криптиране на state.
+
+Passphrase-ът, който декриптира state-а, сам е криптиран със SOPS за същия age recipient като всяка друга тайна тук, във файла `tofu/encryption.sops.yaml`, а OpenTofu се пуска през `sops exec-env`. Така age ключът остава единственият корен на доверието, а добавянето на втори maintainer означава добавяне на age recipient, а не споделяне на парола.
+
+> [!WARNING]
+> Това обаче разширява обхвата на щетите при загуба на age ключа. Сега загубата му струва и OpenTofu state-а, не само тайните на клъстъра. Живите Cloudflare ресурси биха оцелели, но повторното им управление би означавало всеки един от тях да се импортира наново.
+
+> [!WARNING]
+> Тунелът е опасният ресурс. Ако някой план предложи да замени (replace) `cloudflare_zero_trust_tunnel_cloudflared`, вместо да го обнови на място, не се прилага. Replace ротира tunnel token-а и `api.rampme.site` остава недостъпен, докато тайната `cloudflared-token` не се криптира отново с новия token и не се разгърне.
 
 ## Backend runtime
 
@@ -60,5 +93,10 @@ Backend-ът работи като Deployment с една реплика в name
 
 ## Възстановяване при бедствие
 
+Пълната процедура, от чиста машина до реконсилиращ клъстър, който обслужва трафик, е на страницата [Възстановяване](Recovery-BG), заедно с по-тесните случаи, в които е отказала само една част.
+
 > [!WARNING]
-> Записана процедура за rebootstrap още не съществува. Възстановяването днес означава rebootstrap на клъстъра от нулата, което изисква стъпките за инсталация на k3s, командата `flux bootstrap` и SOPS ключа, нито едно от които не е напълно заловено по-горе. Написването на тази процедура е ops задачата с най-висока стойност, защото без нея клъстърът е възстановим само дотолкова, доколкото го помни поддържащият.
+> Възстановяването връща клъстъра, но не и данните. Няма никакъв backup на обема `rampme-backend-data`, който държи SQLite базата на рампите: нито CronJob, нито нещо в хранилището, нито потвърждение, че Hetzner snapshot-ите са включени. Rebootstrap на чиста машина започва с празна база. Осигуряването на реален backup е недовършена работа.
+
+> [!CAUTION]
+> Възстановяването зависи изцяло и от age частния ключ, който съществува само на машината на поддържащия. Без него нищо криптирано в хранилището не може да се декриптира и всяка тайна трябва да се пресъздаде от първоизточника ѝ. Това се проследява като issue #2 и е най-слабото звено в цялата процедура.

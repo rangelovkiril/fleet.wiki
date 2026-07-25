@@ -7,6 +7,8 @@
 > [!NOTE]
 > Това wiki съдържа документацията за клъстъра и инфраструктурата. Кодът на приложението, неговата архитектура, моделът на заплахите и контрактът с хардуера на рампата се намират в [rampme-software wiki](https://github.com/rangelovkiril/rampme-software/wiki).
 
+Конвенциите на ниво хранилище, структурата на директориите и правилата за contributor-и се намират в [`AGENTS.md`](https://github.com/rangelovkiril/fleet/blob/main/AGENTS.md) в самото хранилище; това wiki остава фокусирано върху инфраструктурата.
+
 ## Какво работи в клъстъра
 
 Клъстърът съдържа четири релевантни namespace-а. `flux-system` върти самия Flux. `envoy-gateway-system` върти Envoy Gateway, ingress слоя. `cloudflared` върти тунел демона, който свързва клъстъра с Cloudflare. `rampme` върти backend Deployment-а със своя SQLite обем.
@@ -31,7 +33,7 @@ flux-system            (clusters/hetzner)
 ```
 браузър
   -> Cloudflare edge (TLS терминация, WAF)
-  -> Cloudflare Tunnel "fest-projects"
+  -> Cloudflare Tunnel "rampme-backend"
   -> cloudflared pod (cloudflared namespace)
   -> Envoy Gateway service eg-envoy (envoy-gateway-system, ClusterIP :80)
   -> HTTPRoute rampme-backend
@@ -41,7 +43,7 @@ flux-system            (clusters/hetzner)
 TLS терминира на Cloudflare edge-а, поради което Gateway listener-ът е обикновен HTTP на порт 80 и в клъстъра няма cert-manager. WAF-ът така или иначе трябва да инспектира заявките в чист вид, така че терминиране на TLS зад него би било излишно. Пълната обосновка на security позицията е в [модела на заплахите на rampme-software](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model-BG).
 
 > [!IMPORTANT]
-> Ingress hostname съответствието на тунела се намира в Cloudflare dashboard-а, не в това хранилище. Четенето само на YAML-а няма да разкрие, че `api.rampme.site` рутира към `eg-envoy`. Страницата [Операции](Operations-BG) записва идентификаторите на тунела и акаунта.
+> Ingress hostname съответствието на тунела не се намира в Kubernetes манифестите. Четенето само на YAML-а няма да разкрие, че `api.rampme.site` рутира към `eg-envoy`. Това съответствие е декларирано в OpenTofu, в `tofu/` в хранилището, и се прилага на ръка, не от Flux. Страницата [Операции](Operations-BG) записва идентификаторите на тунела и акаунта.
 
 ## Страници
 
