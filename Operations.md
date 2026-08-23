@@ -58,7 +58,7 @@ To edit an encrypted secret, decrypt it locally with the age key, change the pla
 
 Everything public terminates at Cloudflare. The account id is `128bba3db2913a3022728e0278795ac6`.
 
-The **tunnel** is named `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. It has a single ingress route: `api.rampme.site` as a published application pointing at `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. That ingress mapping is declared in OpenTofu under `tofu/` in the repository, described below, rather than existing only as dashboard state. The in-cluster side is the cloudflared Deployment, which authenticates with the `cloudflared-token` secret.
+The **tunnel** is named `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. It has two ingress routes, both pointing at the same `eg-envoy` service since Envoy Gateway's `HTTPRoute` hostname matching does the actual split: `api.rampme.site` and `api-stage.rampme.site`, each a published application pointing at `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. Both mappings are declared in OpenTofu under `tofu/` in the repository, described below, rather than existing only as dashboard state. The in-cluster side is the cloudflared Deployment, which authenticates with the `cloudflared-token` secret.
 
 The **frontend** is a Cloudflare Pages project named `rampme`, with `rampme.site` attached as a custom domain. It is deployed by the frontend CI in the app repository, not by the cluster.
 
@@ -86,6 +86,14 @@ The passphrase that decrypts the state is itself encrypted with SOPS for the sam
 The backend runs as a single-replica Deployment in the `rampme` namespace with a `Recreate` strategy, so the old pod is torn down before the new one starts. This matters because it mounts a `ReadWriteOnce` 1Gi PVC (`rampme-backend-data`) backed by local-path, holding the SQLite ramp database; two pods must never hold it at once. Readiness and liveness probes hit `/health`. Environment comes from the `rampme-backend-secret` secret.
 
 Image updates are automatic. The app CI publishes a `prod-<timestamp>` tag, the `rampme-backend` ImagePolicy picks the numerically highest one, and the ImageUpdateAutomation commits it into `deployment.yaml`. Do not hand-edit the image tag; the `# {"$imagepolicy": ...}` marker on that line is managed by Flux. The publishing side is documented in the [app CI/CD page](https://github.com/rangelovkiril/rampme-software/wiki/CI-CD).
+
+## Stage environment
+
+`backend-stage` is a full peer of the production backend, not a flag on it, an isolated `Deployment` with its own `PersistentVolumeClaim` and `ImagePolicy` (filtering `stage-<timestamp>` tags, the ones the app CI already produced but nothing consumed before this existed). `apps/rampme/backend/` is a Kustomize `base/` (the shape shared by both environments) plus `overlays/production/` and `overlays/stage/`, each supplying its own name, image, and MQTT wiring.
+
+Instead of the production HiveMQ broker, `backend-stage`'s `MQTT_URL` points at `hw-sim`, an in-process MQTT broker plus a scriptable per-vehicle hardware state machine in the same `rampme` namespace. `hw-sim` has no `PersistentVolumeClaim` and no `Secret`; it holds no state worth persisting and accepts unauthenticated MQTT connections, since it is never reachable outside the cluster. Its `Service` exposes both the MQTT port and an HTTP control API for switching a vehicle's response profile at runtime. See the [ramp MQTT protocol page](https://github.com/rangelovkiril/rampme-software/wiki/Ramp-MQTT-Protocol#testing-without-hardware) for what it simulates.
+
+`backend-stage` is reachable at `api-stage.rampme.site`, wired up the same way production is: a second Gateway listener (`rampme-api-stage`), a second `HTTPRoute`, a second ingress rule on the same Cloudflare tunnel, and a second DNS record, all covered above and in [Cloudflare account as code](#cloudflare-account-as-code). That OpenTofu step is manual, same as production's; nothing about it is applied by Flux.
 
 ## Second project on the cluster
 

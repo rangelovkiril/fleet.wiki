@@ -11,7 +11,7 @@
 
 ## Какво работи в клъстъра
 
-Клъстърът съдържа четири релевантни namespace-а. `flux-system` върти самия Flux. `envoy-gateway-system` върти Envoy Gateway, ingress слоя. `cloudflared` върти тунел демона, който свързва клъстъра с Cloudflare. `rampme` върти backend Deployment-а със своя SQLite обем.
+Клъстърът съдържа четири релевантни namespace-а. `flux-system` върти самия Flux. `envoy-gateway-system` върти Envoy Gateway, ingress слоя. `cloudflared` върти тунел демона, който свързва клъстъра с Cloudflare. `rampme` върти три workload-а: продукционния backend Deployment със своя SQLite обем, изолиран `backend-stage` Deployment със собствен обем, и `hw-sim`, in-process MQTT брокер плюс хардуерен симулатор, към който `backend-stage` сочи вместо продукционния брокер.
 
 Frontend-ът изобщо не е в клъстъра. Той е статичен сайт на Cloudflare Pages, така че клъстърът обслужва единствено API-то.
 

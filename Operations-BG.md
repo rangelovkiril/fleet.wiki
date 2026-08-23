@@ -58,7 +58,7 @@ Flux се автентикира към GitHub чрез GitHub App, съхран
 
 Всичко публично терминира на Cloudflare. Account id-то е `128bba3db2913a3022728e0278795ac6`.
 
-**Тунелът** се казва `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. Има един ingress route: `api.rampme.site` като published application, сочещ към `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. Това ingress съответствие е декларирано в OpenTofu, в `tofu/` в хранилището, описано по-долу, вместо да съществува само като състояние в dashboard-а. Вътрешната за клъстъра страна е cloudflared Deployment-ът, който се автентикира с тайната `cloudflared-token`.
+**Тунелът** се казва `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815ce`. Има два ingress route-а, и двата сочещи към същия `eg-envoy` service, тъй като действителното разделяне го прави hostname съвпадението на `HTTPRoute`-овете в Envoy Gateway: `api.rampme.site` и `api-stage.rampme.site`, всеки като published application, сочещ към `http://eg-envoy.envoy-gateway-system.svc.cluster.local:80`. И двете съответствия са декларирани в OpenTofu, в `tofu/` в хранилището, описано по-долу, вместо да съществуват само като състояние в dashboard-а. Вътрешната за клъстъра страна е cloudflared Deployment-ът, който се автентикира с тайната `cloudflared-token`.
 
 **Frontend-ът** е Cloudflare Pages проект на име `rampme`, с `rampme.site` закачен като custom domain. Той се деплойва от frontend CI-я в хранилището на приложението, не от клъстъра.
 
@@ -86,6 +86,14 @@ Passphrase-ът, който декриптира state-а, сам е крипт�
 Backend-ът работи като Deployment с една реплика в namespace-а `rampme` със стратегия `Recreate`, така че старият pod се сваля преди новият да стартира. Това е важно, защото монтира `ReadWriteOnce` 1Gi PVC (`rampme-backend-data`), поддържан от local-path, който държи SQLite базата на рампата; два pod-а никога не бива да я държат едновременно. Readiness и liveness probe-овете удрят `/health`. Средата идва от тайната `rampme-backend-secret`.
 
 Обновяванията на image-а са автоматични. CI-ят на приложението публикува таг `prod-<timestamp>`, `rampme-backend` ImagePolicy-то избира числово най-високия, а ImageUpdateAutomation-ът го комитва в `deployment.yaml`. Тагът на image-а не се редактира на ръка; маркерът `# {"$imagepolicy": ...}` на този ред се управлява от Flux. Публикуващата страна е описана в [страницата за CI/CD на приложението](https://github.com/rangelovkiril/rampme-software/wiki/CI-CD-BG).
+
+## Staging среда
+
+`backend-stage` е пълен пълноправен partner на продукционния backend, не флаг върху него, изолиран Deployment със собствен PersistentVolumeClaim и ImagePolicy (филтриращо `stage-<timestamp>` тагове, същите, които CI-ят на приложението вече произвеждаше, но никой не консумираше преди това). `apps/rampme/backend/` е Kustomize `base/` (формата, споделена от двете среди) плюс `overlays/production/` и `overlays/stage/`, всяко от които доставя собствено име, image и MQTT връзка.
+
+Вместо продукционния HiveMQ брокер, `MQTT_URL` на `backend-stage` сочи към `hw-sim`, in-process MQTT брокер плюс скриптируема машина на състояния за хардуер по возило, в същия `rampme` namespace. `hw-sim` няма PersistentVolumeClaim и няма Secret; не държи състояние, което си струва да се пази, и приема неавтентикирани MQTT връзки, тъй като никога не е достъпен извън клъстъра. Неговият Service излага и MQTT порта, и HTTP control API за смяна на активния профил на возило по време на работа. Виж [страницата за ramp MQTT протокола](https://github.com/rangelovkiril/rampme-software/wiki/Ramp-MQTT-Protocol-BG#тестване-без-хардуер) за това какво симулира.
+
+`backend-stage` е достъпен на `api-stage.rampme.site`, свързан по същия начин както продукцията: втори Gateway listener (`rampme-api-stage`), втори HTTPRoute, второ ingress правило на същия Cloudflare тунел, и втори DNS запис, всичко описано по-горе и в [Cloudflare акаунтът като код](#cloudflare-акаунтът-като-код). Тази OpenTofu стъпка е ръчна, както и продукционната; нищо от нея не се прилага от Flux.
 
 ## Втори проект в клъстъра
 
