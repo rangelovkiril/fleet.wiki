@@ -62,14 +62,14 @@ Flux се автентикира към GitHub чрез GitHub App, съхран
 
 **Frontend-ът** е Cloudflare Pages проект на име `rampme`, с `rampme.site` закачен като custom domain. Той се деплойва от frontend CI-я в хранилището на приложението, не от клъстъра.
 
-**WAF-ът** е замислената първа линия за ограничаване на злоупотребите, описана в [модела на заплахите](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model-BG), но в момента практически няма никакви собствени правила. Написването им е отворена работа.
+**WAF-ът** е замислената първа линия за ограничаване на злоупотребите, описана в [модела на заплахите](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model-BG). Rate limiting по IP на create/cancel route-овете за резервация на рампа е написан в `tofu/waf.tf` (issue #1); провери issue-то дали вече е минал през PR/approval/apply пайплайна, преди да приемеш, че е live.
 
 > [!NOTE]
 > За локални Cloudflare операции `bunx wrangler login` автентикира CLI-я срещу този акаунт. API token-ът и account id-то, използвани от CI, се намират в GitHub Actions secrets, не в това wiki.
 
 ### Cloudflare акаунтът като код
 
-Cloudflare страната на request path-а е декларирана в OpenTofu, в хранилището `fleet` под `tofu/`: тунелът `rampme-backend` и неговият ingress config, DNS записът `api.rampme.site` и Pages проектът `rampme` заедно с custom domain-а `rampme.site`. Тези ресурси са осиновени чрез import, а не пресъздадени, така че нищо в живия акаунт не се е променило, когато са минали под управление. WAF правилата още не са покрити и се проследяват като issue #1.
+Cloudflare страната на request path-а е декларирана в OpenTofu, в хранилището `fleet` под `tofu/`: тунелът `rampme-backend` и неговият ingress config, DNS записът `api.rampme.site`, Pages проектът `rampme` заедно с custom domain-а `rampme.site`, и (по issue #1) `cloudflare_ruleset` в `waf.tf`, ограничаващ по IP create/cancel route-овете за резервация на рампа върху `api.rampme.site` и `api-stage.rampme.site`. Тунелът, DNS записът и Pages проектът са осиновени чрез import, а не пресъздадени, така че нищо в живия акаунт не се е променило, когато са минали под управление.
 
 `tofu/` стои извън всички пътища, които Flux реконсилира, така че нищо там не се прилага от клъстъра. Промените се планират и прилагат на ръка от вътре в `tofu/`, след експортиране на `CLOUDFLARE_API_TOKEN` и `TF_ENCRYPTION`, както е описано в `tofu/README.md`. Файлът със state-а се комитва в хранилището, криптиран с вграденото в OpenTofu криптиране на state.
 

@@ -62,14 +62,14 @@ The **tunnel** is named `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815
 
 The **frontend** is a Cloudflare Pages project named `rampme`, with `rampme.site` attached as a custom domain. It is deployed by the frontend CI in the app repository, not by the cluster.
 
-The **WAF** is the intended first line of abuse containment described in the [threat model](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model), but it currently has effectively no custom rules. Writing them is open work.
+The **WAF** is the intended first line of abuse containment described in the [threat model](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model). Per-IP rate limiting on the ramp reservation create/cancel routes is authored in `tofu/waf.tf` (issue #1); check that issue for whether it has cleared the PR/approval/apply pipeline yet before assuming it is live.
 
 > [!NOTE]
 > For local Cloudflare operations, `bunx wrangler login` authenticates the CLI against this account. The API token and account id used by CI live in GitHub Actions secrets, not in this wiki.
 
 ### Cloudflare account as code
 
-The Cloudflare side of the request path is declared in OpenTofu, in the `fleet` repository under `tofu/`: the `rampme-backend` tunnel and its ingress config, the `api.rampme.site` DNS record, and the `rampme` Pages project with its `rampme.site` custom domain. Those resources were adopted by import rather than recreated, so nothing about the live account changed when they came under management. WAF rules are not covered yet and are tracked as issue #1.
+The Cloudflare side of the request path is declared in OpenTofu, in the `fleet` repository under `tofu/`: the `rampme-backend` tunnel and its ingress config, the `api.rampme.site` DNS record, the `rampme` Pages project with its `rampme.site` custom domain, and (per issue #1) a `cloudflare_ruleset` in `waf.tf` rate-limiting the ramp reservation create/cancel routes by source IP across both `api.rampme.site` and `api-stage.rampme.site`. The tunnel, DNS, and Pages resources were adopted by import rather than recreated, so nothing about the live account changed when they came under management.
 
 `tofu/` sits outside every path Flux reconciles, so nothing there is ever applied by the cluster. Changes are planned and applied by hand from inside `tofu/`, after exporting `CLOUDFLARE_API_TOKEN` and `TF_ENCRYPTION` as documented in `tofu/README.md`. The state file is committed to the repository, encrypted with OpenTofu's native state encryption.
 
