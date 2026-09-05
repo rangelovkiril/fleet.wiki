@@ -62,7 +62,7 @@ Flux се автентикира към GitHub чрез GitHub App, съхран
 
 **Frontend-ът** е Cloudflare Pages проект на име `rampme`, с `rampme.site` закачен като custom domain. Той се деплойва от frontend CI-я в хранилището на приложението, не от клъстъра.
 
-**WAF-ът** е замислената първа линия за ограничаване на злоупотребите, описана в [модела на заплахите](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model-BG). Rate limiting по IP на create/cancel route-овете за резервация на рампа е написан в `tofu/waf.tf` (issue #1); провери issue-то дали вече е минал през PR/approval/apply пайплайна, преди да приемеш, че е live.
+**WAF-ът** е замислената първа линия за ограничаване на злоупотребите, описана в [модела на заплахите](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model-BG). Rate limiting по IP на create/cancel route-овете за резервация на рампа е live (`tofu/waf.tf`, issue #1): 5 заявки на 10 секунди, комбинирано между `POST /ramp/reserve` и `DELETE /ramp/reserve/:id`, едно правило и един 10s прозорец, защото това позволява тарифният план на този акаунт (не оригинално проектираните 20/60s — нито лимитът от едно правило на фаза, нито 10s-само прозорецът, нито изискването `mitigation_timeout` да съвпада с периода, са документирани никъде проверимо предварително; и трите излязоха наяве само чрез неуспешни apply опити). Потвърдено на живо: скриптиран burst срещу production получи точно очакваното разделение 200×5, после 429×N.
 
 > [!NOTE]
 > За локални Cloudflare операции `bunx wrangler login` автентикира CLI-я срещу този акаунт. API token-ът и account id-то, използвани от CI, се намират в GitHub Actions secrets, не в това wiki.

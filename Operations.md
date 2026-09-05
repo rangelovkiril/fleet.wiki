@@ -62,7 +62,7 @@ The **tunnel** is named `rampme-backend`, id `46f92e59-a6c8-44c5-9ec3-a7a058a815
 
 The **frontend** is a Cloudflare Pages project named `rampme`, with `rampme.site` attached as a custom domain. It is deployed by the frontend CI in the app repository, not by the cluster.
 
-The **WAF** is the intended first line of abuse containment described in the [threat model](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model). Per-IP rate limiting on the ramp reservation create/cancel routes is authored in `tofu/waf.tf` (issue #1); check that issue for whether it has cleared the PR/approval/apply pipeline yet before assuming it is live.
+The **WAF** is the intended first line of abuse containment described in the [threat model](https://github.com/rangelovkiril/rampme-software/wiki/Threat-Model). Per-IP rate limiting on the ramp reservation create/cancel routes is live (`tofu/waf.tf`, issue #1): 5 requests per 10 seconds combined across `POST /ramp/reserve` and `DELETE /ramp/reserve/:id`, one rule and one 10s window because that's what this account's plan tier allows (not the originally-designed 20/60s — neither the one-rule-per-phase limit nor the 10s-only period nor the matching `mitigation_timeout` requirement are documented anywhere checkable in advance; all three surfaced only via failed apply attempts). Verified live: a scripted burst against production got exactly the expected 200×5 then 429×N split.
 
 > [!NOTE]
 > For local Cloudflare operations, `bunx wrangler login` authenticates the CLI against this account. The API token and account id used by CI live in GitHub Actions secrets, not in this wiki.
