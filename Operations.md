@@ -89,6 +89,10 @@ The backend runs as a single-replica Deployment in the `rampme` namespace with a
 
 Image updates are automatic. The app CI publishes a `prod-<timestamp>` tag, the `rampme-backend` ImagePolicy picks the numerically highest one, and the ImageUpdateAutomation commits it into `deployment.yaml`. Do not hand-edit the image tag; the `# {"$imagepolicy": ...}` marker on that line is managed by Flux. The publishing side is documented in the [app CI/CD page](https://github.com/rangelovkiril/rampme-software/wiki/CI-CD).
 
+### Vehicle accessibility data
+
+`apps/rampme/backend/accessibility-refresh/configmap.yaml` holds the vehicle wheelchair-ramp accessibility dataset, mounted into both the production and stage Deployments from `base/deployment.yaml` (one shared `ConfigMap`, no per-environment copy). `.github/workflows/refresh-accessibility.yaml` (in this repo, not `rampme-software`) runs Monday 03:00 UTC, curls a small dependency-free Node script published as a [gist](https://gist.github.com/rangelovkiril/8288bc4d272915fe86414526242fb276) (it fetches `rampme-software`'s curated model table over HTTP for the join, so that stays PR-reviewed in one place), writes the result as a plain `ConfigMap` YAML (`echo`/`sed`, no `kubectl` needed for one JSON blob under one key), and commits it via `stefanzweifel/git-auto-commit-action` — the same commit-and-let-Flux-apply pattern `ImageUpdateAutomation` already uses for image tags, using the workflow's own `GITHUB_TOKEN` since it's a same-repo commit. No CronJob, no RBAC, no cross-repo credential. Hand-editing the file is harmless but pointless; the next weekly run overwrites it.
+
 ## Stage environment
 
 `backend-stage` is a full peer of the production backend, not a flag on it, an isolated `Deployment` with its own `PersistentVolumeClaim` and `ImagePolicy` (filtering `stage-<timestamp>` tags, the ones the app CI already produced but nothing consumed before this existed). `apps/rampme/backend/` is a Kustomize `base/` (the shape shared by both environments) plus `overlays/production/` and `overlays/stage/`, each supplying its own name, image, and MQTT wiring.

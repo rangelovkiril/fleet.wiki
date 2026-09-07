@@ -89,6 +89,10 @@ Backend-ът работи като Deployment с една реплика в name
 
 Обновяванията на image-а са автоматични. CI-ят на приложението публикува таг `prod-<timestamp>`, `rampme-backend` ImagePolicy-то избира числово най-високия, а ImageUpdateAutomation-ът го комитва в `deployment.yaml`. Тагът на image-а не се редактира на ръка; маркерът `# {"$imagepolicy": ...}` на този ред се управлява от Flux. Публикуващата страна е описана в [страницата за CI/CD на приложението](https://github.com/rangelovkiril/rampme-software/wiki/CI-CD-BG).
 
+### Данни за достъпност на возилата
+
+`apps/rampme/backend/accessibility-refresh/configmap.yaml` държи датасета за достъпност с рампа, монтиран в production и stage Deployment-ите от `base/deployment.yaml` (един общ `ConfigMap`, без копие per environment). `.github/workflows/refresh-accessibility.yaml` (в този repo, не в `rampme-software`) пуска в понеделник 03:00 UTC, тегли малък dependency-free Node скрипт, публикуван като [gist](https://gist.github.com/rangelovkiril/8288bc4d272915fe86414526242fb276) (той тегли курираната таблица на `rampme-software` през HTTP за join-а, така тя си остава PR-review-ната на едно място), записва резултата като обикновен `ConfigMap` YAML (`echo`/`sed`, не трябва `kubectl` за един JSON blob под един ключ), и го комитва през `stefanzweifel/git-auto-commit-action` — същия commit-and-let-Flux-apply паттърн, който `ImageUpdateAutomation` вече ползва за image таговете, със собствения `GITHUB_TOKEN` на workflow-а, защото е commit в собствения му repo. Без CronJob, без RBAC, без cross-repo credential. Ръчна редакция на файла е безобидна, но безсмислена — следващото седмично пускане го презаписва.
+
 ## Staging среда
 
 `backend-stage` е пълен пълноправен partner на продукционния backend, не флаг върху него, изолиран Deployment със собствен PersistentVolumeClaim и ImagePolicy (филтриращо `stage-<timestamp>` тагове, същите, които CI-ят на приложението вече произвеждаше, но никой не консумираше преди това). `apps/rampme/backend/` е Kustomize `base/` (формата, споделена от двете среди) плюс `overlays/production/` и `overlays/stage/`, всяко от които доставя собствено име, image и MQTT връзка.
