@@ -85,7 +85,7 @@ The passphrase that decrypts the state is itself encrypted with SOPS for the sam
 
 ## Backend runtime
 
-The backend runs as a single-replica Deployment in the `rampme` namespace with a `Recreate` strategy, so the old pod is torn down before the new one starts. This matters because it mounts a `ReadWriteOnce` 1Gi PVC (`rampme-backend-data`) backed by local-path, holding the SQLite ramp database; two pods must never hold it at once. Readiness and liveness probes hit `/health`. Environment comes from the `rampme-backend-secret` secret.
+The backend runs as a single-replica Deployment in the `rampme` namespace with a `Recreate` strategy, so the old pod is torn down before the new one starts. This matters because it mounts a `ReadWriteOnce` 1Gi PVC (`rampme-backend-data`) backed by local-path, holding the SQLite ramp database; two pods must never hold it at once. Readiness and liveness probes hit `/health`. Environment comes from the `mqtt-broker-credentials` secret.
 
 Image updates are automatic. The app CI publishes a `prod-<timestamp>` tag, the `rampme-backend` ImagePolicy picks the numerically highest one, and the ImageUpdateAutomation commits it into `deployment.yaml`. Do not hand-edit the image tag; the `# {"$imagepolicy": ...}` marker on that line is managed by Flux. The publishing side is documented in the [app CI/CD page](https://github.com/rangelovkiril/rampme-software/wiki/CI-CD).
 

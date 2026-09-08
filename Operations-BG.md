@@ -85,7 +85,7 @@ Passphrase-ът, който декриптира state-а, сам е крипт�
 
 ## Backend runtime
 
-Backend-ът работи като Deployment с една реплика в namespace-а `rampme` със стратегия `Recreate`, така че старият pod се сваля преди новият да стартира. Това е важно, защото монтира `ReadWriteOnce` 1Gi PVC (`rampme-backend-data`), поддържан от local-path, който държи SQLite базата на рампата; два pod-а никога не бива да я държат едновременно. Readiness и liveness probe-овете удрят `/health`. Средата идва от тайната `rampme-backend-secret`.
+Backend-ът работи като Deployment с една реплика в namespace-а `rampme` със стратегия `Recreate`, така че старият pod се сваля преди новият да стартира. Това е важно, защото монтира `ReadWriteOnce` 1Gi PVC (`rampme-backend-data`), поддържан от local-path, който държи SQLite базата на рампата; два pod-а никога не бива да я държат едновременно. Readiness и liveness probe-овете удрят `/health`. Средата идва от тайната `mqtt-broker-credentials`.
 
 Обновяванията на image-а са автоматични. CI-ят на приложението публикува таг `prod-<timestamp>`, `rampme-backend` ImagePolicy-то избира числово най-високия, а ImageUpdateAutomation-ът го комитва в `deployment.yaml`. Тагът на image-а не се редактира на ръка; маркерът `# {"$imagepolicy": ...}` на този ред се управлява от Flux. Публикуващата страна е описана в [страницата за CI/CD на приложението](https://github.com/rangelovkiril/rampme-software/wiki/CI-CD-BG).
 
